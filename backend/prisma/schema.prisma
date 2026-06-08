@@ -1,0 +1,358 @@
+// backend/prisma/schema.prisma
+// VoiceAI SaaS - Complete Database Model
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────
+// BUSINESSES (Tenants)
+// ─────────────────────────────────────────────
+
+model Business {
+  id          String   @id @default(cuid())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Identity
+  name        String
+  slug        String   @unique
+  email       String
+  phone       String?  // Owner contact
+  website     String?
+  logoUrl     String?
+  timezone    String   @default("Europe/Berlin")
+
+  // Phone system
+  twilioNumber  String?  @unique  // The number callers dial
+  twilioSid     String?           // Twilio subaccount SID
+
+  // KI Settings
+  language      String   @default("de")  // de, en, fr, es
+  voiceId       String?                  // ElevenLabs voice ID
+  aiPersonality String?  @db.Text        // System prompt personality
+  callGreeting  String?  @db.Text        // Greeting when answering
+  transferPhone String?                  // Human fallback number
+
+  // Status
+  status        BusinessStatus @default(ACTIVE)
+  plan          Plan           @default(STARTER)
+  trialEndsAt   DateTime?
+
+  // Stripe
+  stripeCustomerId     String?  @unique
+  stripeSubscriptionId String?  @unique
+
+  // Relations
+  knowledgeItems  KnowledgeItem[]
+  staffMembers    StaffMember[]
+  appointments    Appointment[]
+  calls           Call[]
+  analyticsDaily  AnalyticsDaily[]
+  calendarConnections CalendarConnection[]
+  notifications   NotificationTemplate[]
+
+  @@index([twilioNumber])
+  @@index([status])
+}
+
+enum BusinessStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  TRIAL
+}
+
+enum Plan {
+  STARTER     // €49/mo
+  PRO         // €129/mo
+  BUSINESS    // €299/mo
+  ENTERPRISE  // custom
+}
+
+// ─────────────────────────────────────────────
+// KNOWLEDGE BASE (FAQ, Hours, Services, etc.)
+// ─────────────────────────────────────────────
+
+model KnowledgeItem {
+  id          String   @id @default(cuid())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  businessId  String
+  business    Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  type        KnowledgeType
+  category    String?      // e.g. "pricing", "location", "services"
+  question    String?      @db.Text  // For FAQ type
+  answer      String       @db.Text
+  isActive    Boolean      @default(true)
+  priority    Int          @default(0)  // Higher = used first
+
+  @@index([businessId, type, isActive])
+}
+
+enum KnowledgeType {
+  FAQ           // Q&A pair
+  OPENING_HOURS // Business hours
+  SERVICE       // Service description
+  PRICING       // Price information
+  LOCATION      // Address / directions
+  RULE          // Custom AI rule
+  INFO          // General info
+}
+
+// ─────────────────────────────────────────────
+// STAFF & AVAILABILITY
+// ─────────────────────────────────────────────
+
+model StaffMember {
+  id          String   @id @default(cuid())
+  createdAt   DateTime @default(now())
+
+  businessId  String
+  business    Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  name        String
+  email       String?
+  phone       String?
+  role        String?   // e.g. "Zahnarzt", "Friseur"
+  isActive    Boolean   @default(true)
+
+  // Availability (JSON: { monday: [{start: "09:00", end: "17:00"}], ... })
+  availability Json     @default("{}")
+
+  // Calendar
+  calendarConnectionId String?
+  calendarConnection   CalendarConnection? @relation(fields: [calendarConnectionId], references: [id])
+
+  appointments Appointment[]
+
+  @@index([businessId])
+}
+
+// ─────────────────────────────────────────────
+// CALENDAR INTEGRATIONS
+// ─────────────────────────────────────────────
+
+model CalendarConnection {
+  id          String   @id @default(cuid())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  businessId  String
+  business    Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  provider    CalendarProvider
+  calendarId  String       // External calendar ID
+  name        String?      // Display name
+
+  // OAuth tokens (encrypted in production)
+  accessToken  String  @db.Text
+  refreshToken String? @db.Text
+  expiresAt    DateTime?
+
+  staff StaffMember[]
+
+  @@index([businessId])
+}
+
+enum CalendarProvider {
+  GOOGLE
+  OUTLOOK
+  APPLE
+  GOOGLE_SHEETS
+}
+
+// ─────────────────────────────────────────────
+// APPOINTMENTS
+// ─────────────────────────────────────────────
+
+model Appointment {
+  id          String   @id @default(cuid())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  businessId  String
+  business    Business @relation(fields: [businessId], references: [id])
+
+  staffMemberId String?
+  staffMember   StaffMember? @relation(fields: [staffMemberId], references: [id])
+
+  callId      String?  @unique
+  call        Call?    @relation(fields: [callId], references: [id])
+
+  // Caller info
+  callerPhone String
+  callerName  String?
+  callerEmail String?
+  callerNotes String?  @db.Text
+
+  // Appointment details
+  datetime    DateTime
+  durationMin Int      @default(30)
+  service     String?
+  status      AppointmentStatus @default(CONFIRMED)
+  notes       String?  @db.Text
+
+  // Payment (Stripe)
+  isPaid           Boolean @default(false)
+  stripePaymentId  String?
+  priceAmount      Int?    // in cents
+
+  // External calendar
+  externalEventId  String?  // Google/Outlook event ID
+
+  // Notifications sent
+  smsSent   Boolean @default(false)
+  emailSent Boolean @default(false)
+
+  @@index([businessId, datetime])
+  @@index([callerPhone])
+  @@index([status])
+}
+
+enum AppointmentStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  RESCHEDULED
+  COMPLETED
+  NO_SHOW
+}
+
+// ─────────────────────────────────────────────
+// CALLS
+// ─────────────────────────────────────────────
+
+model Call {
+  id          String   @id @default(cuid())
+  createdAt   DateTime @default(now())
+
+  businessId  String
+  business    Business @relation(fields: [businessId], references: [id])
+
+  // Twilio
+  twilioCallSid   String  @unique
+  callerPhone     String
+  calledPhone     String
+
+  // Timing
+  startedAt   DateTime
+  answeredAt  DateTime?
+  endedAt     DateTime?
+  durationSec Int?
+
+  // Content
+  transcript  Json?    // Array of {speaker, text, timestamp}
+  summary     String?  @db.Text  // AI generated summary
+  recordingUrl String?
+
+  // Classification
+  intent      String?   // booking, info, cancel, reschedule, complaint, spam
+  language    String?
+  sentiment   String?   // positive, neutral, negative
+  spamScore   Float     @default(0)
+  confidence  Float?
+
+  // Outcome
+  status      CallStatus @default(COMPLETED)
+  wasTransferred Boolean @default(false)
+  transferReason String?
+
+  appointment Appointment?
+
+  @@index([businessId, createdAt])
+  @@index([callerPhone])
+  @@index([twilioCallSid])
+}
+
+enum CallStatus {
+  ACTIVE
+  COMPLETED
+  TRANSFERRED
+  SPAM
+  MISSED
+  FAILED
+}
+
+// ─────────────────────────────────────────────
+// ANALYTICS (aggregated daily)
+// ─────────────────────────────────────────────
+
+model AnalyticsDaily {
+  id          String   @id @default(cuid())
+  date        DateTime @db.Date
+
+  businessId  String
+  business    Business @relation(fields: [businessId], references: [id])
+
+  callsTotal       Int @default(0)
+  callsCompleted   Int @default(0)
+  callsTransferred Int @default(0)
+  callsSpam        Int @default(0)
+  callsMissed      Int @default(0)
+
+  appointmentsBooked    Int @default(0)
+  appointmentsCancelled Int @default(0)
+
+  avgDurationSec   Int?
+  conversionRate   Float?  // appointments / completed calls
+
+  @@unique([businessId, date])
+  @@index([businessId, date])
+}
+
+// ─────────────────────────────────────────────
+// NOTIFICATION TEMPLATES
+// ─────────────────────────────────────────────
+
+model NotificationTemplate {
+  id          String   @id @default(cuid())
+
+  businessId  String
+  business    Business @relation(fields: [businessId], references: [id])
+
+  type        NotificationType
+  channel     NotificationChannel
+  subject     String?   // For email
+  body        String    @db.Text  // Template with {{variables}}
+  isActive    Boolean   @default(true)
+}
+
+enum NotificationType {
+  APPOINTMENT_CONFIRMED
+  APPOINTMENT_CANCELLED
+  APPOINTMENT_REMINDER
+  CALL_SUMMARY
+}
+
+enum NotificationChannel {
+  SMS
+  EMAIL
+  WHATSAPP
+}
+
+// ─────────────────────────────────────────────
+// ADMIN USER (you, the operator)
+// ─────────────────────────────────────────────
+
+model AdminUser {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  email     String   @unique
+  name      String?
+  clerkId   String   @unique
+  role      AdminRole @default(ADMIN)
+}
+
+enum AdminRole {
+  SUPER_ADMIN
+  ADMIN
+  SUPPORT
+}

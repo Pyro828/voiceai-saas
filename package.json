@@ -1,0 +1,26 @@
+{
+  "name": "voiceai-saas",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI Phone Assistant SaaS Platform",
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "scripts": {
+    "dev": "concurrently \"npm run dev --workspace=frontend\" \"npm run dev --workspace=backend\"",
+    "build": "npm run build --workspace=frontend && npm run build --workspace=backend",
+    "db:migrate": "npm run db:migrate --workspace=backend",
+    "db:seed": "npm run db:seed --workspace=backend"
+  },
+  "devDependencies": {
+    "autoprefixer": "^10.5.0",
+    "concurrently": "^8.2.0",
+    "postcss": "^8.5.13",
+    "tailwindcss": "^4.2.4"
+  },
+  "dependencies": {
+    "@supabase/ssr": "^0.10.2",
+    "@supabase/supabase-js": "^2.105.1"
+  }
+}
