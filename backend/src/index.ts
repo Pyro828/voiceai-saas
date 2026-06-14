@@ -5,7 +5,6 @@ import cors from 'cors';
 import { createServer } from 'http';
 import { WebSocketServer } from 'ws';
 import rateLimit from 'express-rate-limit';
-
 import { telnyxRoutes } from './routes/telnyx';
 import { businessRoutes } from './routes/businesses';
 import { callRoutes } from './routes/calls';
@@ -13,7 +12,6 @@ import { appointmentRoutes } from './routes/appointments';
 import { analyticsRoutes } from './routes/analytics';
 import { stripeRoutes } from './routes/stripe';
 import { adminRoutes } from './routes/admin';
-
 import { handleCallWebSocket } from './services/callWebSocket';
 import { requireAdmin } from './middleware/auth';
 import { logger } from './utils/logger';
@@ -37,7 +35,6 @@ app.use('/api/', limiter);
 
 app.use('/api/telnyx', telnyxRoutes);
 app.use('/api/stripe', stripeRoutes);
-
 app.use('/api/businesses', requireAdmin, businessRoutes);
 app.use('/api/calls', requireAdmin, callRoutes);
 app.use('/api/appointments', requireAdmin, appointmentRoutes);
